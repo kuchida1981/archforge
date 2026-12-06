@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# インストール後の初回起動で走るセルフテスト (AF_SELFTEST=1 のときだけ導入される)。
+# 結果はシリアルコンソールに "ARCHFORGE-SELFTEST: ..." として出力する。
+set -uo pipefail
+
+USER_NAME=@USER@
+fails=0
+
+check() {   # check NAME COMMAND...
+    local name=$1; shift
+    if "$@" >/dev/null 2>&1; then
+        echo "ARCHFORGE-SELFTEST: $name=ok"
+    else
+        echo "ARCHFORGE-SELFTEST: $name=FAIL"
+        fails=$((fails + 1))
+    fi
+}
+
+greeter_running() {
+    local i
+    for i in $(seq 60); do
+        pgrep -f sddm-greeter && return 0
+        sleep 2
+    done
+    return 1
+}
+
+check user        id "$USER_NAME"
+check wheel       bash -c "id -nG '$USER_NAME' | grep -qw wheel"
+check sudo        bash -c "sudo -l -U '$USER_NAME' | grep -q '(ALL : ALL) ALL'"
+check home        test -d "/home/$USER_NAME"
+check bootloader  bootctl is-installed
+check esp         findmnt /boot
+check swap        bash -c "swapon --show=NAME --noheadings | grep -qx /swapfile"
+check resume      grep -q resume_offset= /proc/cmdline
+check locale      bash -c "locale -a | grep -qi ja_JP.utf8"
+check network     systemctl is-active NetworkManager
+check sddm        systemctl is-active sddm
+check greeter     greeter_running
+check plasma      test -f /usr/share/wayland-sessions/plasma.desktop
+
+echo "ARCHFORGE-SELFTEST: failed-units:"
+systemctl --failed --no-legend --plain | sed 's/^/ARCHFORGE-SELFTEST:   /'
+
+if ((fails == 0)); then
+    echo "ARCHFORGE-SELFTEST: RESULT=PASS"
+else
+    echo "ARCHFORGE-SELFTEST: RESULT=FAIL ($fails)"
+fi

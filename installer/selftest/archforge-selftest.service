@@ -1,0 +1,13 @@
+[Unit]
+Description=archforge self test
+After=graphical.target sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/archforge-selftest
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=graphical.target

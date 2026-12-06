@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# archforge-install: install the archforge system onto a disk (UEFI only).
+#
+#   archforge-install                 interactive install
+#   archforge-install --auto          unattended install; settings are read from
+#                                     --config FILE or the systemd credential
+#                                     "archforge.config"
+#
+# WARNING: the selected disk is wiped completely.
+set -Eeuo pipefail
+
+ARCHFORGE_DIR=${ARCHFORGE_DIR:-/opt/archforge}
+MNT=/mnt
+AUTO=0
+CONFIG_OVERRIDE=""
+
+log()  { printf '\n==> %s\n' "$*"; }
+info() { printf '  -> %s\n' "$*"; }
+die()  { printf 'error: %s\n' "$*" >&2; fail_exit 1; }
+
+usage() {
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# The "ARCHFORGE-INSTALL: ..." lines are what the QEMU test looks for.
+fail_exit() {
+    printf '\nARCHFORGE-INSTALL: FAIL\n'
+    if ((AUTO)) && [[ ${AF_POWEROFF:-0} == 1 ]]; then
+        sync
+        systemctl poweroff
+    fi
+    exit "$1"
+}
+
+on_error() {
+    local rc=$? line=$1
+    printf 'error: command failed at line %s (exit %s)\n' "$line" "$rc" >&2
+    fail_exit "$rc"
+}
+trap 'on_error $LINENO' ERR
+
+# Read package / service lists: strip comments, split on whitespace.
+read_list() {
+    sed -e 's/#.*//' "$@" | tr -s ' \t' '\n' | sed '/^$/d'
+}
+
+# /dev/nvme0n1 -> /dev/nvme0n1p1, /dev/vda -> /dev/vda1
+part_path() {
+    local disk=$1 n=$2
+    if [[ $disk =~ [0-9]$ ]]; then printf '%sp%s' "$disk" "$n"; else printf '%s%s' "$disk" "$n"; fi
+}
+
+ask() {   # ask VAR "prompt" default
+    local __var=$1 prompt=$2 def=$3 ans
+    read -rp "$prompt [$def]: " ans
+    printf -v "$__var" '%s' "${ans:-$def}"
+}
+
+ask_password() {
+    local p1 p2
+    while :; do
+        read -rsp "Password for $AF_USER: " p1; echo
+        read -rsp "Retype password: " p2; echo
+        [[ -n $p1 && $p1 == "$p2" ]] && break
+        echo "Passwords are empty or do not match, try again."
+    done
+    AF_USER_PASSWORD=$p1
+}
+
+boot_media_disk() {
+    local src
+    src=$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null) || return 0
+    lsblk -no PKNAME "$src" 2>/dev/null | head -n1 | sed 's|^|/dev/|'
+}
+
+select_disk() {
+    local boot disks=() d
+    boot=$(boot_media_disk)
+    while read -r d; do
+        [[ $d == "$boot" ]] && continue
+        disks+=("$d")
+    done < <(lsblk -dnpo NAME,TYPE,RO | awk '$2=="disk" && $3==0 {print $1}')
+    ((${#disks[@]})) || die "no installable disk found"
+
+    echo
+    lsblk -dpo NAME,SIZE,MODEL,TRAN "${disks[@]}"
+    echo
+    PS3="Install to which disk? "
+    select d in "${disks[@]}"; do
+        [[ -n $d ]] && { AF_DISK=$d; break; }
+    done
+}
+
+confirm_wipe() {
+    echo
+    lsblk -po NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS "$AF_DISK"
+    echo
+    echo "ALL DATA ON $AF_DISK WILL BE DESTROYED."
+    local ans
+    read -rp "Type the disk path ($AF_DISK) to continue: " ans
+    [[ $ans == "$AF_DISK" ]] || die "aborted"
+}
+
+# --------------------------------------------------------------------------
+
+parse_args() {
+    while (($#)); do
+        case $1 in
+            --auto) AUTO=1 ;;
+            --config) CONFIG_OVERRIDE=${2:?--config needs a file}; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option: $1" ;;
+        esac
+        shift
+    done
+}
+
+load_config() {
+    # shellcheck source=/dev/null
+    source "$ARCHFORGE_DIR/archforge.conf"
+    if [[ -z $CONFIG_OVERRIDE && $AUTO == 1 && -n ${CREDENTIALS_DIRECTORY:-} \
+          && -r $CREDENTIALS_DIRECTORY/archforge.config ]]; then
+        CONFIG_OVERRIDE=$CREDENTIALS_DIRECTORY/archforge.config
+    fi
+    if [[ -n $CONFIG_OVERRIDE ]]; then
+        # shellcheck source=/dev/null
+        source "$CONFIG_OVERRIDE"
+    fi
+}
+
+preflight() {
+    [[ $EUID == 0 ]] || die "must be run as root"
+    [[ -d /sys/firmware/efi/efivars ]] || die "not booted in UEFI mode"
+    [[ -f $ARCHFORGE_DIR/repo/archforge.db ]] || die "offline repository not found in $ARCHFORGE_DIR/repo"
+}
+
+gather_settings() {
+    if ((AUTO)); then
+        [[ -b $AF_DISK ]] || die "AF_DISK ($AF_DISK) is not a block device"
+        [[ -n $AF_USER_PASSWORD ]] || die "AF_USER_PASSWORD is empty"
+        return
+    fi
+    ask AF_HOSTNAME "Hostname" "$AF_HOSTNAME"
+    ask AF_USER "Username" "$AF_USER"
+    ask_password
+    select_disk
+    confirm_wipe
+}
+
+partition_disk() {
+    log "Partitioning $AF_DISK"
+    ESP=$(part_path "$AF_DISK" 1)
+    ROOT=$(part_path "$AF_DISK" 2)
+
+    swapoff -a || true
+    umount -R "$MNT" 2>/dev/null || true
+
+    wipefs -af "$AF_DISK"
+    sgdisk --zap-all "$AF_DISK"
+    sgdisk -n1:0:+"$AF_ESP_SIZE" -t1:ef00 -c1:ESP \
+           -n2:0:0               -t2:8304 -c2:root "$AF_DISK"
+    partprobe "$AF_DISK" || true
+    udevadm settle
+
+    mkfs.fat -F32 -n ESP "$ESP"
+    mkfs.ext4 -F -L root "$ROOT"
+
+    mount "$ROOT" "$MNT"
+    mount --mkdir -o fmask=0077,dmask=0077 "$ESP" "$MNT/boot"
+}
+
+install_packages() {
+    log "Installing packages from the offline repository"
+    local pkgs resolved
+    mapfile -t pkgs < <(read_list "$ARCHFORGE_DIR"/packages/*.txt)
+    # resolved.txt = full dependency closure computed at build time, so
+    # provider choices are fixed and match the offline repository exactly.
+    mapfile -t resolved < "$ARCHFORGE_DIR/resolved.txt"
+    info "${#pkgs[@]} requested, ${#resolved[@]} total"
+    # -c: use CacheDir from our pacman.conf (= the repo itself) instead of
+    #     copying every package into the target's cache.
+    pacstrap -c -K -C "$ARCHFORGE_DIR/pacman.conf" "$MNT" "${resolved[@]}"
+    # Restore the explicit/dependency distinction.
+    arch-chroot "$MNT" pacman -D --asdeps "${resolved[@]}" >/dev/null
+    arch-chroot "$MNT" pacman -D --asexplicit "${pkgs[@]}" >/dev/null
+}
+
+setup_swap() {
+    log "Creating swapfile"
+    local size=$AF_SWAP_SIZE
+    if [[ $size == auto ]]; then
+        size=$(awk '/^MemTotal:/ {printf "%dG", int($2/1024/1024)+1}' /proc/meminfo)
+    fi
+    info "size: $size"
+    mkswap -U clear --size "$size" --file "$MNT/swapfile"
+    SWAP_OFFSET=$(filefrag -v "$MNT/swapfile" | awk '$1=="0:" {print substr($4, 1, length($4)-2)}')
+    info "resume_offset: $SWAP_OFFSET"
+}
+
+write_fstab() {
+    log "Writing fstab"
+    genfstab -U "$MNT" > "$MNT/etc/fstab"
+    printf '/swapfile none swap defaults 0 0\n' >> "$MNT/etc/fstab"
+    cat "$MNT/etc/fstab"
+}
+
+configure_system() {
+    log "Configuring locale, time, hostname"
+    ln -sf "/usr/share/zoneinfo/$AF_TIMEZONE" "$MNT/etc/localtime"
+    arch-chroot "$MNT" hwclock --systohc
+
+    printf '%s\n' "${AF_LOCALE_GEN[@]}" >> "$MNT/etc/locale.gen"
+    arch-chroot "$MNT" locale-gen
+    printf 'LANG=%s\n' "$AF_LOCALE" > "$MNT/etc/locale.conf"
+    printf 'KEYMAP=%s\nXKBLAYOUT=%s\n' "$AF_KEYMAP" "$AF_XKB_LAYOUT" > "$MNT/etc/vconsole.conf"
+    install -Dm644 /dev/stdin "$MNT/etc/X11/xorg.conf.d/00-keyboard.conf" <<EOF
+Section "InputClass"
+        Identifier "system-keyboard"
+        MatchIsKeyboard "on"
+        Option "XkbLayout" "$AF_XKB_LAYOUT"
+EndSection
+EOF
+
+    printf '%s\n' "$AF_HOSTNAME" > "$MNT/etc/hostname"
+    cat > "$MNT/etc/hosts" <<EOF
+127.0.0.1   localhost
+::1         localhost
+127.0.1.1   $AF_HOSTNAME.localdomain $AF_HOSTNAME
+EOF
+}
+
+configure_users() {
+    log "Creating user $AF_USER"
+    local groups
+    groups=$(IFS=,; echo "${AF_USER_GROUPS[*]}")
+    arch-chroot "$MNT" useradd -m -G "$groups" -s "$AF_USER_SHELL" "$AF_USER"
+    printf '%s:%s\n' "$AF_USER" "$AF_USER_PASSWORD" | arch-chroot "$MNT" chpasswd
+    arch-chroot "$MNT" passwd -l root
+
+    install -Dm440 /dev/stdin "$MNT/etc/sudoers.d/10-wheel" <<'EOF'
+%wheel ALL=(ALL:ALL) ALL
+EOF
+    arch-chroot "$MNT" visudo -cf /etc/sudoers.d/10-wheel
+}
+
+configure_boot() {
+    log "Installing systemd-boot"
+    local root_uuid params entry k
+    root_uuid=$(blkid -s UUID -o value "$ROOT")
+    params="root=UUID=$root_uuid rw resume=UUID=$root_uuid resume_offset=$SWAP_OFFSET $AF_KERNEL_PARAMS"
+    if [[ $AF_SERIAL_CONSOLE == 1 ]]; then
+        params+=" console=tty0 console=ttyS0,115200"
+    fi
+
+    arch-chroot "$MNT" bootctl install
+
+    for k in "${AF_KERNELS[@]}"; do
+        entry=${k/linux/arch}   # linux -> arch, linux-lts -> arch-lts
+        cat > "$MNT/boot/loader/entries/$entry.conf" <<EOF
+title   Arch Linux ($k)
+linux   /vmlinuz-$k
+initrd  /initramfs-$k.img
+options $params
+EOF
+    done
+    cat > "$MNT/boot/loader/loader.conf" <<EOF
+default ${AF_KERNELS[0]/linux/arch}.conf
+timeout 3
+editor  no
+EOF
+
+    log "Regenerating initramfs"
+    arch-chroot "$MNT" mkinitcpio -P
+}
+
+enable_services() {
+    log "Enabling services"
+    local svcs
+    mapfile -t svcs < <(read_list "$ARCHFORGE_DIR"/services/*.txt)
+    arch-chroot "$MNT" systemctl enable "${svcs[@]}"
+}
+
+install_selftest() {
+    [[ $AF_SELFTEST == 1 ]] || return 0
+    log "Installing self test"
+    sed "s/@USER@/$AF_USER/g" "$ARCHFORGE_DIR/selftest/archforge-selftest" \
+        | install -Dm755 /dev/stdin "$MNT/usr/local/bin/archforge-selftest"
+    install -Dm644 "$ARCHFORGE_DIR/selftest/archforge-selftest.service" \
+        "$MNT/etc/systemd/system/archforge-selftest.service"
+    arch-chroot "$MNT" systemctl enable archforge-selftest.service
+}
+
+finish() {
+    sync
+    swapoff "$MNT/swapfile" 2>/dev/null || true
+    umount -R "$MNT"
+    printf '\nARCHFORGE-INSTALL: OK\n'
+    if [[ $AF_POWEROFF == 1 ]]; then
+        systemctl poweroff
+    elif ((!AUTO)); then
+        echo "Installation finished. Remove the install medium and reboot."
+    fi
+}
+
+main() {
+    parse_args "$@"
+    load_config
+    preflight
+    gather_settings
+    partition_disk
+    install_packages
+    setup_swap
+    write_fstab
+    configure_system
+    configure_users
+    configure_boot
+    enable_services
+    install_selftest
+    finish
+}
+
+main "$@"
