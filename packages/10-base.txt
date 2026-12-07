@@ -12,7 +12,8 @@ man-db nano vim
 
 # KDE Plasma (https://wiki.archlinux.jp/index.php/KDE)
 # plasma グループにはログインマネージャーとして plasma-login-manager が含まれるが、
-# 手元の環境に合わせて sddm を使う (services/10-base.txt で有効化)
+# 手元の環境に合わせて sddm を使う (services/10-base.txt で有効化)。
+# plasma-login-manager への移行は #3 で検討中
 plasma kde-applications
 sddm
 
