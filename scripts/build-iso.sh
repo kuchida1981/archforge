@@ -3,6 +3,9 @@
 # (on other hosts use scripts/build-in-docker.sh).
 #
 #   WORK=/path/to/workdir OUT=/path/to/outdir ./scripts/build-iso.sh
+#
+# If aur/*.txt lists packages, AUR_REPO must point to the repository built by
+# scripts/build-aur.sh (build-in-docker.sh does both).
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -45,27 +48,47 @@ ln -sf ../archforge-autoinstall.service \
 install -Dm644 "$SRC/config/archforge.conf" "$AF/archforge.conf"
 install -Dm644 "$SRC/installer/pacman.conf" "$AF/pacman.conf"
 install -Dm644 -t "$AF/packages" "$SRC"/packages/*.txt
+install -Dm644 -t "$AF/aur" "$SRC"/aur/*.txt
 install -Dm644 -t "$AF/services" "$SRC"/services/*.txt
 install -Dm644 -t "$AF/selftest" "$SRC"/installer/selftest/*
 
 log "Building offline repository"
-mapfile -t pkgs < <(read_list "$SRC"/packages/*.txt)
+shopt -s nullglob
+aur_lists=("$SRC"/aur/*.txt)
+mapfile -t pkgs < <(read_list "$SRC"/packages/*.txt "${aur_lists[@]}")
 dbpath=$WORK/repo-db
 mkdir -p "$dbpath" "$AF/repo"
-pacman -Sy --dbpath "$dbpath"
+
+# 依存解決用の pacman.conf: 公式 (multilib 含む) + ビルド済み AUR リポジトリ
+conf=$WORK/pacman-build.conf
+cp /etc/pacman.conf "$conf"
+sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' "$conf"
+if ((${#aur_lists[@]})) && [[ -n $(read_list "${aur_lists[@]}") ]]; then
+    [[ -f ${AUR_REPO:-}/archforge-aur.db ]] \
+        || die "aur/*.txt lists packages but AUR_REPO (output of scripts/build-aur.sh) is not set"
+    cat >> "$conf" <<EOF
+
+[archforge-aur]
+SigLevel = Optional TrustAll
+Server = file://$AUR_REPO
+EOF
+fi
+pm=(pacman --config "$conf" --dbpath "$dbpath")
+
+"${pm[@]}" -Sy
 # 空の DB に対して依存解決 = 新規インストール時に入る全パッケージ。
 # provider の選択をここで確定させ、インストーラーはこの一覧をそのまま入れる。
-mapfile -t resolved < <(pacman -Sp --print-format '%n' --noconfirm --dbpath "$dbpath" "${pkgs[@]}" \
+mapfile -t resolved < <("${pm[@]}" -Sp --print-format '%n' --noconfirm "${pkgs[@]}" \
                         | grep -E '^[a-z0-9@._+-]+$')
 ((${#resolved[@]})) || die "dependency resolution returned nothing"
 printf '%s\n' "${resolved[@]}" > "$AF/resolved.txt"
 # グループを展開した「明示インストール」扱いのパッケージ一覧
 for p in "${pkgs[@]}"; do
-    members=$(pacman -Sgq --dbpath "$dbpath" "$p" 2>/dev/null || true)
+    members=$("${pm[@]}" -Sgq "$p" 2>/dev/null || true)
     if [[ -n $members ]]; then printf '%s\n' "$members"; else printf '%s\n' "$p"; fi
 done | sort -u > "$AF/explicit.txt"
-pacman -Sw --noconfirm --dbpath "$dbpath" --cachedir "$AF/repo" "${resolved[@]}"
-shopt -s nullglob
+# AUR パッケージも file:// から --cachedir へコピーされる
+"${pm[@]}" -Sw --noconfirm --cachedir "$AF/repo" "${resolved[@]}"
 repo_pkgs=("$AF"/repo/*.pkg.tar.zst "$AF"/repo/*.pkg.tar.xz)
 repo-add -q "$AF/repo/archforge.db.tar.gz" "${repo_pkgs[@]}"
 printf '  -> %d packages, %s\n' "${#repo_pkgs[@]}" "$(du -sh "$AF/repo" | cut -f1)"

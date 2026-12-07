@@ -47,6 +47,10 @@ check resolved    systemctl is-active systemd-resolved
 check tailscaled  systemctl is-active tailscaled
 check multilib    grep -qx '\[multilib\]' /etc/pacman.conf
 check pkg-count   bash -c "(( \$(pacman -Qqe | wc -l) >= 300 ))"
+# phase 3
+check yay         yay --version
+check aur-count   bash -c "(( \$(pacman -Qqm | wc -l) >= 35 ))"
+check chrome      test -x /usr/bin/google-chrome-stable
 
 echo "ARCHFORGE-SELFTEST: failed-units:"
 systemctl --failed --no-legend --plain | sed 's/^/ARCHFORGE-SELFTEST:   /'

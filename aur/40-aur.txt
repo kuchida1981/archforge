@@ -1,0 +1,21 @@
+# フェーズ3: AUR パッケージ (scripts/build-aur.sh でビルドしてオフラインリポジトリに同梱)
+
+# AUR ヘルパー
+yay
+
+# アプリ
+google-chrome
+
+# フォント
+otf-hannari-mincho otf-harenosora-mincho otf-oriental otf-pretendard-jp
+otf-shippori-mincho otf-source-han-code-jp otf-takao otf-takaoex otf-takaomj otf-tenhamasen-font
+ttf-adobe-source-han-sans-jp-variables ttf-adobe-source-han-serif-jp-variables ttf-cherrybomb
+ttf-cica ttf-cinecaption ttf-genjyuu-gothic ttf-genshin-gothic ttf-hackline-nerd
+ttf-hanazono ttf-ipa-mona ttf-koruri ttf-mikachan ttf-misaki ttf-mona ttf-monapo
+ttf-mutsuki ttf-myrica ttf-myricam ttf-ohruri ttf-oradano-mincho ttf-osaka-sans-serif
+ttf-pretendard-jp ttf-ricty-diminished ttf-ricty-nerd ttf-rounded-mplus ttf-seto ttf-ume ttf-umeplus
+
+# 除外 (2026-12: AUR 側の PKGBUILD が壊れていてビルドできない。直ったら戻す)
+# ttf-kh-dotfont             ダウンロード元の OSDN が消滅
+# ttf-choc                   ダウンロード元 (ffonts.net) が 403 を返す
+# otf-japanese-radicals-font 上流の README.md が変わりチェックサム不一致
