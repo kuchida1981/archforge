@@ -1,0 +1,6 @@
+# フェーズ1で有効化するシステムサービス
+NetworkManager.service
+sddm.service
+systemd-timesyncd.service
+systemd-boot-update.service
+fstrim.timer

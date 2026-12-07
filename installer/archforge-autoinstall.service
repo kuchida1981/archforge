@@ -1,0 +1,17 @@
+# ライブ ISO 上の無人インストール。systemd credential "archforge.config"
+# が渡されたときだけ起動する (QEMU テスト: -smbios type=11,...)。
+[Unit]
+Description=archforge unattended install
+ConditionCredential=archforge.config
+After=multi-user.target
+
+[Service]
+Type=oneshot
+LoadCredential=archforge.config
+ExecStart=/usr/local/bin/archforge-install --auto
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=multi-user.target

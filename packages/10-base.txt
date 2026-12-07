@@ -1,0 +1,24 @@
+# フェーズ1: 基本システム + systemd-boot + KDE Plasma
+# 1行に複数書いてもよい。# 以降はコメント。パッケージグループ名も書ける。
+
+# base
+base base-devel
+linux linux-lts linux-firmware
+amd-ucode intel-ucode
+e2fsprogs dosfstools
+sudo
+networkmanager
+man-db nano vim
+
+# KDE Plasma (https://wiki.archlinux.jp/index.php/KDE)
+# plasma グループにはログインマネージャーとして plasma-login-manager が含まれるが、
+# 手元の環境に合わせて sddm を使う (services/10-base.txt で有効化)。
+# plasma-login-manager への移行は #3 で検討中
+plasma kde-applications
+sddm
+
+# audio
+pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber
+
+# fonts
+noto-fonts noto-fonts-cjk noto-fonts-emoji
