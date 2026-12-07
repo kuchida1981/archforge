@@ -1,0 +1,29 @@
+# フェーズ2: KDE Plasma / KDE Gear のアプリ (plasma, kde-applications グループから手元で明示インストールしているもの)
+accessibility-inspector akonadi-calendar-tools akonadiconsole akonadi-import-wizard akregator
+alligator angelfish arianna ark artikulate audex audiocd-kio audiotube aurorae blinken bluedevil
+bomber bovo breeze breeze-gtk breeze-plymouth calligra cantor discover dolphin-plugins dragon
+drkonqi elisa falkon ffmpegthumbs filelight flatpak-kcm francis ghostwriter granatier
+grantlee-editor gwenview isoimagewriter itinerary juk k3b kactivitymanagerd kaddressbook kajongg
+kalarm kalgebra kalk kalm kalzium kamera kamoso kanagram kapman kapptemplate kasts kate katomic
+kbackup kblackbox kblocks kbounce kbreakout kbruch kcachegrind kcalc kcharselect kclock
+kcolorchooser kcron kdebugsettings kde-cli-tools kdeconnect kdecoration kde-dev-scripts
+kde-dev-utils kdegraphics-thumbnailers kde-gtk-config kde-inotify-survey kdenetwork-filesharing
+kdenlive kdepim-addons kdeplasma-addons kdesdk-kio kdesdk-thumbnailers kdevelop kdevelop-php
+kdevelop-python kdf kdialog kdiamond keditbookmarks keysmith kfind kfourinline kgeography kget
+kglobalacceld kgoldrunner kgpg kgraphviewer khangman khelpcenter kig kigo killbots kimagemapeditor
+kinfocenter kio-admin kio-gdrive kio-zeroconf kirigami-gallery kiriki kiten kjournald kjumpingcube
+kleopatra klettres klickety klines kmag kmahjongg kmail kmail-account-wizard kmenuedit kmines kmix
+kmousetool kmouth kmplot knavalbattle knetwalk knights knighttime koko kolf kollision kolourpaint
+kompare kongress konqueror konquest kontact kontrast konversation korganizer kpat kpipewire krdc
+krdp krecorder kreversi krfb kruler kscreen kscreenlocker kshisen ksirk ksnakeduel kspaceduel
+ksquares ksshaskpass ksudoku ksystemlog ksystemstats kteatime ktimer ktorrent ktouch ktrip
+ktuberling kturtle kubrick kup kwalletmanager kwallet-pam kwave kwayland kweather kwin kwordquiz
+kwrited layer-shell-qt libkscreen libksysguard libplasma lokalize lskat marble markdownpart
+massif-visualizer mbox-importer merkuro milou minuet neochat ocean-sound-theme okular oxygen
+oxygen-sounds palapeli parley partitionmanager picmi pim-data-exporter pim-sieve-editor
+plasma5support plasma-activities plasma-activities-stats plasma-browser-integration plasma-desktop
+plasma-disks plasma-firewall plasma-integration plasma-nm plasma-pa plasma-sdk plasma-systemmonitor
+plasma-thunderbolt plasmatube plasma-vault plasma-welcome plasma-workspace
+plasma-workspace-wallpapers plymouth-kcm polkit-kde-agent powerdevil poxml print-manager
+qqc2-breeze-style qrca rocs sddm-kcm skanlite skanpage skladnik spectacle step svgpart sweeper
+systemsettings telly-skout tokodon umbrello xdg-desktop-portal-kde yakuake zanshin

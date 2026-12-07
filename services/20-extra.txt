@@ -1,0 +1,12 @@
+# フェーズ2で有効化するシステムサービス
+avahi-daemon.service
+bluetooth.service
+cups.service
+docker.service
+power-profiles-daemon.service
+sshd.service
+systemd-resolved.service
+tailscaled.service
+ufw.service
+paccache.timer
+pkgfile-update.timer

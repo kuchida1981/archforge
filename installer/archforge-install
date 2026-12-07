@@ -221,6 +221,10 @@ Section "InputClass"
 EndSection
 EOF
 
+    if [[ ${AF_ENABLE_MULTILIB:-0} == 1 ]]; then
+        sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' "$MNT/etc/pacman.conf"
+    fi
+
     printf '%s\n' "$AF_HOSTNAME" > "$MNT/etc/hostname"
     cat > "$MNT/etc/hosts" <<EOF
 127.0.0.1   localhost
