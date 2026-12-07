@@ -1,5 +1,5 @@
 # フェーズ1: 基本システム + systemd-boot + KDE Plasma
-# 1行に複数書いてもよい。# 以降はコメント。
+# 1行に複数書いてもよい。# 以降はコメント。パッケージグループ名も書ける。
 
 # base
 base base-devel
@@ -10,10 +10,11 @@ sudo
 networkmanager
 man-db nano vim
 
-# KDE Plasma
-plasma-meta
+# KDE Plasma (https://wiki.archlinux.jp/index.php/KDE)
+# plasma グループにはログインマネージャーとして plasma-login-manager が含まれるが、
+# 手元の環境に合わせて sddm を使う (services/10-base.txt で有効化)
+plasma kde-applications
 sddm
-konsole dolphin
 
 # audio
 pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber

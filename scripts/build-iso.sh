@@ -59,6 +59,11 @@ mapfile -t resolved < <(pacman -Sp --print-format '%n' --noconfirm --dbpath "$db
                         | grep -E '^[a-z0-9@._+-]+$')
 ((${#resolved[@]})) || die "dependency resolution returned nothing"
 printf '%s\n' "${resolved[@]}" > "$AF/resolved.txt"
+# グループを展開した「明示インストール」扱いのパッケージ一覧
+for p in "${pkgs[@]}"; do
+    members=$(pacman -Sgq --dbpath "$dbpath" "$p" 2>/dev/null || true)
+    if [[ -n $members ]]; then printf '%s\n' "$members"; else printf '%s\n' "$p"; fi
+done | sort -u > "$AF/explicit.txt"
 pacman -Sw --noconfirm --dbpath "$dbpath" --cachedir "$AF/repo" "${resolved[@]}"
 shopt -s nullglob
 repo_pkgs=("$AF"/repo/*.pkg.tar.zst "$AF"/repo/*.pkg.tar.xz)

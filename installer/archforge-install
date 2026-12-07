@@ -172,7 +172,8 @@ partition_disk() {
 install_packages() {
     log "Installing packages from the offline repository"
     local pkgs resolved
-    mapfile -t pkgs < <(read_list "$ARCHFORGE_DIR"/packages/*.txt)
+    # explicit.txt = requested packages with groups expanded (built at ISO build time)
+    mapfile -t pkgs < "$ARCHFORGE_DIR/explicit.txt"
     # resolved.txt = full dependency closure computed at build time, so
     # provider choices are fixed and match the offline repository exactly.
     mapfile -t resolved < "$ARCHFORGE_DIR/resolved.txt"
