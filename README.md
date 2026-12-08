@@ -30,6 +30,7 @@ installer/selftest/          テスト時に導入されるセルフテスト
 scripts/build-iso.sh         ISO ビルド (Arch + archiso, root)
 scripts/build-in-docker.sh   Docker (archlinux イメージ) 内でビルド
 scripts/test-qemu.sh         QEMU で無人インストール→起動→セルフテスト
+scripts/check-lists.sh       パッケージ・AUR・サービス一覧の静的チェック (ISO ビルドなし)
 ```
 
 フェーズを進めるときは `packages/20-*.txt` や `services/20-*.txt` のように
@@ -90,5 +91,20 @@ MIRROR_COUNTRY=Japan ./scripts/test-qemu.sh out/archforge-*.iso   # 日本のミ
    画面のスクリーンショットも `work/qemu/screen.png` に保存する。
    AUR の失敗はテスト失敗にせず警告として表示する。
 
-GitHub Actions (`.github/workflows/build.yml`) でも同じスクリプトでビルドと
-QEMU テストを行う (テストログとスクリーンショットのみ保存)。
+## CI (GitHub Actions)
+
+フル テスト (ISO ビルド + QEMU インストール) は 30 分ほどかかり、壊れる原因の多くは
+PR ではなく外部 (ローリングリリース・AUR) の変化なので、PR では速いチェックだけを回し、
+フルテストは定期実行などに分けている。
+
+| ワークフロー | タイミング | 内容 |
+|---|---|---|
+| `check.yml` | PR、master への push | shellcheck、`scripts/check-lists.sh` (公式パッケージが依存解決できるか、AUR に存在するか、サービスのユニットが一覧のパッケージに含まれるか)。数分 |
+| `full-test.yml` | 週 1 回 (月曜 03:00 JST)、手動実行、`full-test` ラベル付きの PR、`v*` タグ | ISO ビルド + QEMU で無人インストール → セルフテスト。定期実行が失敗したら Issue を作成 |
+
+インストーラーやインストール時の挙動を変える PR には `full-test` ラベルを付ける。
+一覧のチェックはローカルでも実行できる:
+
+```sh
+docker run --rm -v "$PWD":/src:ro archlinux:latest /src/scripts/check-lists.sh
+```
