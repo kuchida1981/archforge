@@ -89,4 +89,6 @@ sudo apt install qemu-system-x86 ovmf socat   # Ubuntu
    画面のスクリーンショットも `work/qemu/screen.png` に保存する。
 
 GitHub Actions (`.github/workflows/build.yml`) でも同じスクリプトでビルドと
-QEMU テストを行い、ISO はワークフローのアーティファクトとして 7 日間保存される。
+QEMU テストを行う (テストログとスクリーンショットのみ保存)。ISO には google-chrome
+など再配布できないパッケージが含まれるため、public リポジトリの CI では ISO 自体は
+保存しない。ISO はローカルでビルドして使う。

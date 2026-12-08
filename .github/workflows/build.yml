@@ -56,11 +56,3 @@ jobs:
             /mnt/archforge/qemu/*.png
             /mnt/archforge/qemu/*.ppm
           if-no-files-found: ignore
-
-      - name: Upload ISO
-        uses: actions/upload-artifact@v7
-        with:
-          name: archforge-iso
-          path: out/archforge-*.iso
-          compression-level: 0
-          retention-days: 7
