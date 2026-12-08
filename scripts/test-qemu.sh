@@ -56,6 +56,7 @@ MON=$WORK/monitor.sock
 cp "$OVMF_VARS_TEMPLATE" "$VARS"
 truncate -s "$DISK_SIZE" "$DISK"   # sparse raw image
 
+# shellcheck disable=SC2054  # commas are part of QEMU option values
 qemu_common=(
     -machine q35 "${ACCEL[@]}" -m "$MEM" -smp "$CPUS"
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"

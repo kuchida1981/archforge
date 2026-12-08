@@ -1,0 +1,95 @@
+# Full test: build the ISO and run an unattended install in QEMU (~30 min).
+#
+# Runs on:
+#   - a weekly schedule (Arch is a rolling release and AUR packages break on
+#     their own, so most breakage is not caused by a PR); a failure opens an issue
+#   - manual dispatch
+#   - PRs labelled "full-test" (use it for installer / install-time changes)
+#   - version tags (v*); publishing the ISO to a GitHub Release is phase 5
+name: full-test
+
+on:
+  schedule:
+    - cron: "0 18 * * 0"   # Mondays 03:00 JST
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: full-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    # On PRs: only with the full-test label, and adding some other label to
+    # such a PR must not restart (cancel-in-progress) a running test.
+    if: >-
+      github.event_name != 'pull_request' || (
+        contains(github.event.pull_request.labels.*.name, 'full-test') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'full-test')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare work dir
+        run: |
+          sudo mkdir -p /mnt/archforge
+          sudo chown "$(id -u):$(id -g)" /mnt/archforge
+          df -h / /mnt
+
+      - name: Build ISO
+        env:
+          HOST_WORK: /mnt/archforge/work
+        run: |
+          ./scripts/build-in-docker.sh
+          ls -lh out/
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf socat
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test install in QEMU
+        env:
+          WORK: /mnt/archforge/qemu
+        run: ./scripts/test-qemu.sh out/archforge-*.iso
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qemu-test
+          path: |
+            /mnt/archforge/qemu/*.log
+            /mnt/archforge/qemu/*.png
+            /mnt/archforge/qemu/*.ppm
+          if-no-files-found: ignore
+
+      - name: Open an issue when the weekly run fails
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly full test failed"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [[ -n $existing ]]; then
+            gh issue comment "$existing" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The scheduled full test failed: $RUN_URL"
+          fi

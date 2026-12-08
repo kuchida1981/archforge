@@ -151,8 +151,8 @@ preflight() {
 
 wait_for_network() {
     log "Waiting for network"
-    local i
-    for i in $(seq 60); do
+    local _
+    for _ in $(seq 60); do
         if curl -fsS -o /dev/null --max-time 5 https://archlinux.org/; then
             info "online"
             return 0
@@ -165,8 +165,8 @@ wait_for_network() {
 prepare_live_env() {
     log "Preparing the live environment"
     # releng runs reflector at boot; let it finish so it does not overwrite ours
-    local i
-    for i in $(seq 60); do
+    local _
+    for _ in $(seq 60); do
         [[ $(systemctl show -P ActiveState reflector.service 2>/dev/null) == activating ]] || break
         sleep 2
     done
