@@ -18,9 +18,12 @@ WORK=${WORK:-$SRC/work/qemu}
 DISK_SIZE=${DISK_SIZE:-40G}
 MEM=${MEM:-4096}
 CPUS=${CPUS:-$(nproc)}
-INSTALL_TIMEOUT=${INSTALL_TIMEOUT:-3600}
+INSTALL_TIMEOUT=${INSTALL_TIMEOUT:-5400}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-600}
 TEST_PASSWORD=${TEST_PASSWORD:-archforge}
+# Mirror country for the install (empty = keep the live ISO's reflector result,
+# which suits CI runners outside Japan)
+MIRROR_COUNTRY=${MIRROR_COUNTRY:-}
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -74,6 +77,7 @@ AF_SWAP_SIZE=1G
 AF_SERIAL_CONSOLE=1
 AF_SELFTEST=1
 AF_POWEROFF=1
+AF_MIRROR_COUNTRY="$MIRROR_COUNTRY"
 EOF
 cred=$(base64 -w0 "$WORK/archforge.config")
 
@@ -87,6 +91,13 @@ timeout --foreground "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" \
 grep -q 'ARCHFORGE-INSTALL: OK' "$WORK/install.log" \
     || { tail -n 50 "$WORK/install.log"; die "install did not succeed (see $WORK/install.log)"; }
 echo "install OK"
+if grep -q 'ARCHFORGE-INSTALL: AUR-FAILED' "$WORK/install.log"; then
+    echo "warning: some AUR packages could not be installed:"
+    grep -a 'ARCHFORGE-INSTALL: AUR-FAILED' "$WORK/install.log" | tr -d '\r' | sed 's/^/  /'
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+        echo "::warning::AUR packages failed to install: $(grep -a 'AUR-FAILED' "$WORK/install.log" | awk '{print $3}' | tr -d '\r' | paste -sd' ')"
+    fi
+fi
 
 # ---------------------------------------------------------------- first boot
 log "Phase 2: boot installed system (timeout ${BOOT_TIMEOUT}s)"
