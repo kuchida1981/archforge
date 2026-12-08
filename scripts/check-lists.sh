@@ -53,8 +53,10 @@ fi
 mapfile -t aur < <(read_list "${aur_lists[@]}")
 if ((${#aur[@]})); then
     log "AUR packages (${#aur[@]})"
-    query=$(printf '&arg[]=%s' "${aur[@]}")
-    info=$(curl -fsS "https://aur.archlinux.org/rpc/v5/info?${query#&}")
+    # URL-encode the names (a '+' as in "memtest86+" would otherwise become a space)
+    args=()
+    for p in "${aur[@]}"; do args+=(--data-urlencode "arg[]=$p"); done
+    info=$(curl -fsS --get "${args[@]}" https://aur.archlinux.org/rpc/v5/info)
     for p in "${aur[@]}"; do
         r=$(jq -c --arg n "$p" '.results[] | select(.Name == $n)' <<<"$info")
         if [[ -z $r ]]; then

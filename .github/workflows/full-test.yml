@@ -27,9 +27,13 @@ concurrency:
 
 jobs:
   iso:
+    # On PRs: only with the full-test label, and adding some other label to
+    # such a PR must not restart (cancel-in-progress) a running test.
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'full-test')
+      github.event_name != 'pull_request' || (
+        contains(github.event.pull_request.labels.*.name, 'full-test') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'full-test')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -83,7 +87,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Weekly full test failed"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [[ -n $existing ]]; then
             gh issue comment "$existing" --body "Failed again: $RUN_URL"
           else
