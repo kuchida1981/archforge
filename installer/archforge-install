@@ -24,10 +24,22 @@ usage() {
     sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
+# Never leave the temporary passwordless sudo rule (see install_aur) behind,
+# whether the script finishes, fails, or is interrupted (Ctrl+C, SIGTERM).
+AUR_SUDOERS=""
+cleanup_sudoers() {
+    if [[ -n $AUR_SUDOERS ]]; then
+        rm -f "$AUR_SUDOERS"
+        AUR_SUDOERS=""
+    fi
+}
+trap cleanup_sudoers EXIT
+trap 'echo "interrupted" >&2; exit 130' INT
+trap 'echo "terminated" >&2; exit 143' TERM
+
 # The "ARCHFORGE-INSTALL: ..." lines are what the QEMU test looks for.
 fail_exit() {
-    # never leave the temporary passwordless sudo rule behind
-    [[ -n ${AUR_SUDOERS:-} ]] && rm -f "$AUR_SUDOERS"
+    cleanup_sudoers
     printf '\nARCHFORGE-INSTALL: FAIL\n'
     if ((AUTO)) && [[ ${AF_POWEROFF:-0} == 1 ]]; then
         sync
@@ -230,7 +242,7 @@ install_aur() {
     log "Installing ${#pkgs[@]} AUR packages with yay"
 
     # Temporary passwordless sudo for the build; removed again below
-    # (and by fail_exit if anything aborts).
+    # (and by the EXIT trap if anything aborts or is interrupted).
     AUR_SUDOERS=$MNT/etc/sudoers.d/99-archforge-install
     install -Dm440 /dev/stdin "$AUR_SUDOERS" <<<"$AF_USER ALL=(ALL:ALL) NOPASSWD: ALL"
 
@@ -243,18 +255,22 @@ install_aur() {
         '; then
         info "WARNING: failed to bootstrap yay; skipping all AUR packages"
     else
-        as_user yay -S --noconfirm --needed \
-            --answerclean None --answerdiff None --answeredit None \
-            --removemake --cleanafter \
-            "${pkgs[@]}" || true
+        # Fast path: one batch. yay keeps going after download/build failures,
+        # but aborts the whole batch on e.g. a package removed from the AUR or
+        # a pacman conflict, so whatever is still missing is retried one by one.
+        yay_install "${pkgs[@]}" || true
+        mapfile -t missing < <(missing_pkgs "${pkgs[@]}")
+        if ((${#missing[@]})); then
+            info "retrying ${#missing[@]} AUR package(s) individually"
+            for p in "${missing[@]}"; do
+                yay_install "$p" || true
+            done
+        fi
     fi
     rm -rf "$MNT$home/.cache/archforge"
-    rm -f "$AUR_SUDOERS"
-    AUR_SUDOERS=""
+    cleanup_sudoers
 
-    for p in "${pkgs[@]}"; do
-        arch-chroot "$MNT" pacman -Qq "$p" &>/dev/null || missing+=("$p")
-    done
+    mapfile -t missing < <(missing_pkgs "${pkgs[@]}")
     if ((${#missing[@]})); then
         printf '%s\n' "${missing[@]}" > "$MNT$report"
         info "WARNING: ${#missing[@]} AUR package(s) could not be installed (list: $report)"
@@ -267,6 +283,21 @@ install_aur() {
 
 as_user() {
     arch-chroot -u "$AF_USER" "$MNT" env HOME="/home/$AF_USER" USER="$AF_USER" "$@"
+}
+
+yay_install() {
+    as_user yay -S --noconfirm --needed \
+        --answerclean None --answerdiff None --answeredit None \
+        --removemake --cleanafter \
+        "$@"
+}
+
+# Print the given packages that are not installed in the target.
+missing_pkgs() {
+    local p
+    for p in "$@"; do
+        arch-chroot "$MNT" pacman -Qq "$p" &>/dev/null || printf '%s\n' "$p"
+    done
 }
 
 setup_swap() {
