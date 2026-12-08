@@ -38,9 +38,19 @@ check network     systemctl is-active NetworkManager
 check sddm        systemctl is-active sddm
 check greeter     greeter_running
 check plasma      test -f /usr/share/wayland-sessions/plasma.desktop
+# phase 2
+check shell       bash -c "getent passwd '$USER_NAME' | cut -d: -f7 | grep -qx /usr/bin/fish"
+check docker-grp  bash -c "id -nG '$USER_NAME' | grep -qw docker"
+check docker      systemctl is-active docker
+check sshd        systemctl is-active sshd
+check resolved    systemctl is-active systemd-resolved
+check tailscaled  systemctl is-active tailscaled
+check multilib    grep -qx '\[multilib\]' /etc/pacman.conf
+check pkg-count   bash -c "(( \$(pacman -Qqe | wc -l) >= 300 ))"
 
 echo "ARCHFORGE-SELFTEST: failed-units:"
 systemctl --failed --no-legend --plain | sed 's/^/ARCHFORGE-SELFTEST:   /'
+check no-failed   bash -c "[[ -z \$(systemctl --failed --no-legend --plain) ]]"
 
 if ((fails == 0)); then
     echo "ARCHFORGE-SELFTEST: RESULT=PASS"

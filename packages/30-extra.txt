@@ -1,0 +1,7 @@
+# フェーズ2: 公式リポジトリのその他のパッケージ
+alacritty archlinux-wallpaper bitwarden bluez-utils cups digikam direnv discord docker
+docker-compose fcitx5-configtool fcitx5-mozc fish fprintd git git-delta github-cli glib2-devel htop
+less neovim nss-mdns nvm nvtop obsidian openssh otf-ipaexfont otf-ipafont otf-ipamjfont
+pacman-contrib pkgfile power-profiles-daemon rsync sbctl screenfetch syncthing
+system-config-printer tailscale terraform tmux ttf-jigmo ttf-sazanami ttf-vlgothic ufw unzip
+usbutils vivaldi wl-clipboard xorg-xeyes xsel

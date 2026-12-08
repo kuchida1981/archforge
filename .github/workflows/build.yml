@@ -11,16 +11,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo docker image prune --all --force
-          df -h /
+          # 作業領域は空きの多い /mnt (runner の一時ディスク) に置く
+          sudo mkdir -p /mnt/archforge
+          sudo chown "$(id -u):$(id -g)" /mnt/archforge
+          df -h / /mnt
 
       - name: Build ISO
-        run: ./scripts/build-in-docker.sh
+        env:
+          HOST_WORK: /mnt/archforge/work
+        run: |
+          ./scripts/build-in-docker.sh
+          df -h / /mnt
 
       - name: Install QEMU
         run: |
@@ -35,21 +42,23 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Test install in QEMU
+        env:
+          WORK: /mnt/archforge/qemu
         run: ./scripts/test-qemu.sh out/archforge-*.iso
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qemu-test
           path: |
-            work/qemu/*.log
-            work/qemu/*.png
-            work/qemu/*.ppm
+            /mnt/archforge/qemu/*.log
+            /mnt/archforge/qemu/*.png
+            /mnt/archforge/qemu/*.ppm
           if-no-files-found: ignore
 
       - name: Upload ISO
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: archforge-iso
           path: out/archforge-*.iso
