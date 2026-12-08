@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # archforge-install: install the archforge system onto a disk (UEFI only).
+# Packages are downloaded from the official mirrors and the AUR during the
+# install, so a working network connection is required.
 #
 #   archforge-install                 interactive install
 #   archforge-install --auto          unattended install; settings are read from
@@ -19,11 +21,25 @@ info() { printf '  -> %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; fail_exit 1; }
 
 usage() {
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
+
+# Never leave the temporary passwordless sudo rule (see install_aur) behind,
+# whether the script finishes, fails, or is interrupted (Ctrl+C, SIGTERM).
+AUR_SUDOERS=""
+cleanup_sudoers() {
+    if [[ -n $AUR_SUDOERS ]]; then
+        rm -f "$AUR_SUDOERS"
+        AUR_SUDOERS=""
+    fi
+}
+trap cleanup_sudoers EXIT
+trap 'echo "interrupted" >&2; exit 130' INT
+trap 'echo "terminated" >&2; exit 143' TERM
 
 # The "ARCHFORGE-INSTALL: ..." lines are what the QEMU test looks for.
 fail_exit() {
+    cleanup_sudoers
     printf '\nARCHFORGE-INSTALL: FAIL\n'
     if ((AUTO)) && [[ ${AF_POWEROFF:-0} == 1 ]]; then
         sync
@@ -131,7 +147,45 @@ load_config() {
 preflight() {
     [[ $EUID == 0 ]] || die "must be run as root"
     [[ -d /sys/firmware/efi/efivars ]] || die "not booted in UEFI mode"
-    [[ -f $ARCHFORGE_DIR/repo/archforge.db ]] || die "offline repository not found in $ARCHFORGE_DIR/repo"
+}
+
+wait_for_network() {
+    log "Waiting for network"
+    local i
+    for i in $(seq 60); do
+        if curl -fsS -o /dev/null --max-time 5 https://archlinux.org/; then
+            info "online"
+            return 0
+        fi
+        sleep 2
+    done
+    die "no network connection (connect with iwctl or a cable, then retry)"
+}
+
+prepare_live_env() {
+    log "Preparing the live environment"
+    # releng runs reflector at boot; let it finish so it does not overwrite ours
+    local i
+    for i in $(seq 60); do
+        [[ $(systemctl show -P ActiveState reflector.service 2>/dev/null) == activating ]] || break
+        sleep 2
+    done
+    if [[ -n ${AF_MIRROR_COUNTRY:-} ]]; then
+        info "selecting mirrors in $AF_MIRROR_COUNTRY"
+        reflector --country "$AF_MIRROR_COUNTRY" --protocol https --latest 10 --sort rate \
+                  --save /etc/pacman.d/mirrorlist \
+            || info "reflector failed; keeping the current mirrorlist"
+    fi
+    # The ISO's keyring may be older than the packages on the mirrors.
+    systemctl start pacman-init.service 2>/dev/null || true
+    pacman -Sy --needed --noconfirm archlinux-keyring
+
+    # pacman.conf used by pacstrap (multilib enabled if configured)
+    PACSTRAP_CONF=/tmp/archforge-pacman.conf
+    cp /etc/pacman.conf "$PACSTRAP_CONF"
+    if [[ ${AF_ENABLE_MULTILIB:-0} == 1 ]]; then
+        sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' "$PACSTRAP_CONF"
+    fi
 }
 
 gather_settings() {
@@ -170,20 +224,80 @@ partition_disk() {
 }
 
 install_packages() {
-    log "Installing packages from the offline repository"
-    local pkgs resolved
-    # explicit.txt = requested packages with groups expanded (built at ISO build time)
-    mapfile -t pkgs < "$ARCHFORGE_DIR/explicit.txt"
-    # resolved.txt = full dependency closure computed at build time, so
-    # provider choices are fixed and match the offline repository exactly.
-    mapfile -t resolved < "$ARCHFORGE_DIR/resolved.txt"
-    info "${#pkgs[@]} requested, ${#resolved[@]} total"
-    # -c: use CacheDir from our pacman.conf (= the repo itself) instead of
-    #     copying every package into the target's cache.
-    pacstrap -c -K -C "$ARCHFORGE_DIR/pacman.conf" "$MNT" "${resolved[@]}"
-    # Restore the explicit/dependency distinction.
-    arch-chroot "$MNT" pacman -D --asdeps "${resolved[@]}" >/dev/null
-    arch-chroot "$MNT" pacman -D --asexplicit "${pkgs[@]}" >/dev/null
+    log "Installing packages from the official repositories"
+    local pkgs
+    mapfile -t pkgs < <(read_list "$ARCHFORGE_DIR"/packages/*.txt)
+    info "${#pkgs[@]} entries (groups are installed with all their members)"
+    pacstrap -K -C "$PACSTRAP_CONF" "$MNT" "${pkgs[@]}"
+}
+
+# Build and install the AUR packages as the user inside the target, via yay.
+# AUR breakage is common (dead download links, stale checksums), so failures
+# are reported but do not abort the installation.
+install_aur() {
+    local pkgs missing=() p report=/var/log/archforge-aur-failed.txt
+    local home=/home/$AF_USER
+    mapfile -t pkgs < <(read_list "$ARCHFORGE_DIR"/aur/*.txt)
+    ((${#pkgs[@]})) || return 0
+    log "Installing ${#pkgs[@]} AUR packages with yay"
+
+    # Temporary passwordless sudo for the build; removed again below
+    # (and by the EXIT trap if anything aborts or is interrupted).
+    AUR_SUDOERS=$MNT/etc/sudoers.d/99-archforge-install
+    install -Dm440 /dev/stdin "$AUR_SUDOERS" <<<"$AF_USER ALL=(ALL:ALL) NOPASSWD: ALL"
+
+    if ! as_user bash -euo pipefail -c '
+            dir=~/.cache/archforge/yay
+            rm -rf "$dir"
+            git clone --depth 1 https://aur.archlinux.org/yay.git "$dir"
+            cd "$dir"
+            makepkg -si --noconfirm --needed --rmdeps
+        '; then
+        info "WARNING: failed to bootstrap yay; skipping all AUR packages"
+    else
+        # Fast path: one batch. yay keeps going after download/build failures,
+        # but aborts the whole batch on e.g. a package removed from the AUR or
+        # a pacman conflict, so whatever is still missing is retried one by one.
+        yay_install "${pkgs[@]}" || true
+        mapfile -t missing < <(missing_pkgs "${pkgs[@]}")
+        if ((${#missing[@]})); then
+            info "retrying ${#missing[@]} AUR package(s) individually"
+            for p in "${missing[@]}"; do
+                yay_install "$p" || true
+            done
+        fi
+    fi
+    rm -rf "$MNT$home/.cache/archforge"
+    cleanup_sudoers
+
+    mapfile -t missing < <(missing_pkgs "${pkgs[@]}")
+    if ((${#missing[@]})); then
+        printf '%s\n' "${missing[@]}" > "$MNT$report"
+        info "WARNING: ${#missing[@]} AUR package(s) could not be installed (list: $report)"
+        printf 'ARCHFORGE-INSTALL: AUR-FAILED %s\n' "${missing[@]}"
+        info "retry later with: yay -S \$(cat $report)"
+    else
+        info "all AUR packages installed"
+    fi
+}
+
+as_user() {
+    arch-chroot -u "$AF_USER" "$MNT" env HOME="/home/$AF_USER" USER="$AF_USER" "$@"
+}
+
+yay_install() {
+    as_user yay -S --noconfirm --needed \
+        --answerclean None --answerdiff None --answeredit None \
+        --removemake --cleanafter \
+        "$@"
+}
+
+# Print the given packages that are not installed in the target.
+missing_pkgs() {
+    local p
+    for p in "$@"; do
+        arch-chroot "$MNT" pacman -Qq "$p" &>/dev/null || printf '%s\n' "$p"
+    done
 }
 
 setup_swap() {
@@ -312,12 +426,15 @@ main() {
     load_config
     preflight
     gather_settings
+    wait_for_network
+    prepare_live_env
     partition_disk
     install_packages
     setup_swap
     write_fstab
     configure_system
     configure_users
+    install_aur
     configure_boot
     enable_services
     install_selftest

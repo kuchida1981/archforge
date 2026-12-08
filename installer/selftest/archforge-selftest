@@ -51,6 +51,12 @@ check pkg-count   bash -c "(( \$(pacman -Qqe | wc -l) >= 300 ))"
 check yay         yay --version
 check aur-count   bash -c "(( \$(pacman -Qqm | wc -l) >= 35 ))"
 check chrome      test -x /usr/bin/google-chrome-stable
+# the temporary NOPASSWD rule used for AUR builds must be gone
+check no-nopasswd bash -c "[[ ! -e /etc/sudoers.d/99-archforge-install ]] \
+    && ! grep -rhs NOPASSWD /etc/sudoers /etc/sudoers.d | grep -qv '^[[:space:]]*#'"
+if [[ -s /var/log/archforge-aur-failed.txt ]]; then
+    echo "ARCHFORGE-SELFTEST: aur-failed (warning): $(paste -sd' ' /var/log/archforge-aur-failed.txt)"
+fi
 
 echo "ARCHFORGE-SELFTEST: failed-units:"
 systemctl --failed --no-legend --plain | sed 's/^/ARCHFORGE-SELFTEST:   /'
