@@ -15,19 +15,21 @@
 |---|---|---|
 | 1 | 個人ユーザー・sudo・systemd-boot・KDE Plasma までの基本システム | ✅ |
 | 2 | 公式リポジトリのその他パッケージ、追加サービス、multilib 有効化 | ✅ |
-| 3 | AUR パッケージ (ビルド済みをオフラインリポジトリへ同梱)、yay | — |
+| 3 | AUR パッケージ (ビルド済みをオフラインリポジトリへ同梱)、yay | ✅ |
 | 4 | 個人向け設定をスケルトン (`/etc/skel`, `/etc/...`) として配置 | — |
 
 ## 構成
 
 ```
 config/archforge.conf        ホスト名・ユーザー・ロケール等のデフォルト
-packages/*.txt               インストールするパッケージ (番号順に全部読む)
+packages/*.txt               公式リポジトリのパッケージ (グループ名も可)
+aur/*.txt                    AUR パッケージ
 services/*.txt               有効化する systemd ユニット
 installer/archforge-install  ISO 上で動くインストーラー
 installer/selftest/          テスト時に導入されるセルフテスト
+scripts/build-aur.sh         AUR パッケージをビルドしてローカルリポジトリ化 (使い捨てコンテナ内専用)
 scripts/build-iso.sh         ISO ビルド (Arch + archiso, root)
-scripts/build-in-docker.sh   Docker (archlinux イメージ) 内でビルド
+scripts/build-in-docker.sh   Docker (archlinux イメージ) 内で AUR → ISO の順にビルド
 scripts/test-qemu.sh         QEMU で無人インストール→起動→セルフテスト
 ```
 
@@ -36,17 +38,24 @@ scripts/test-qemu.sh         QEMU で無人インストール→起動→セル�
 
 ## ビルド
 
-Arch Linux 上で直接:
-
-```sh
-sudo pacman -S archiso
-sudo ./scripts/build-iso.sh          # -> out/archforge-YYYY.MM.DD-x86_64.iso
-```
-
-Ubuntu など Docker が使える環境:
+Docker が使える環境 (Arch / Ubuntu / CI 共通):
 
 ```sh
 ./scripts/build-in-docker.sh         # -> out/archforge-*.iso
+SKIP_AUR=1 ./scripts/build-in-docker.sh   # 前回ビルドした AUR リポジトリを再利用
+```
+
+1. 特権なしのコンテナで yay をブートストラップし、`aur/*.txt` の AUR パッケージを
+   ビルドしてローカルリポジトリ (`work/aur-repo`) にまとめる。AUR の PKGBUILD は
+   第三者のコードなので、ISO ビルド用の特権コンテナとは分けている。
+2. `--privileged` のコンテナで、公式 + AUR リポジトリを合わせて依存解決し、
+   オフラインリポジトリを同梱した ISO を mkarchiso で作る。
+
+Arch Linux 上で直接 ISO だけを作る場合は、ビルド済みの AUR リポジトリを渡す:
+
+```sh
+sudo pacman -S archiso
+sudo AUR_REPO=$PWD/work/aur-repo ./scripts/build-iso.sh
 ```
 
 ## インストール
@@ -80,4 +89,6 @@ sudo apt install qemu-system-x86 ovmf socat   # Ubuntu
    画面のスクリーンショットも `work/qemu/screen.png` に保存する。
 
 GitHub Actions (`.github/workflows/build.yml`) でも同じスクリプトでビルドと
-QEMU テストを行い、ISO はワークフローのアーティファクトとして 7 日間保存される。
+QEMU テストを行う (テストログとスクリーンショットのみ保存)。ISO には google-chrome
+など再配布できないパッケージが含まれるため、public リポジトリの CI では ISO 自体は
+保存しない。ISO はローカルでビルドして使う。
